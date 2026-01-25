@@ -87,10 +87,30 @@
   }
 
   body {
-    @apply bg-background text-foreground antialiased selection:bg-primary/20;
+    @apply text-foreground antialiased selection:bg-primary/20;
     font-feature-settings: "rlig" 1, "calt" 1, "ss01" 1;
-    /* Smart clean tech font features */
     font-family: 'Inter', sans-serif;
+
+    /* HIGHLY VISIBLE Dynamic Healthcare Gradient */
+    background: linear-gradient(135deg,
+        #e0f2fe 0%,
+        #dbeafe 25%,
+        #cffafe 50%,
+        #dbeafe 75%,
+        #e0f2fe 100%);
+    background-size: 400% 400%;
+    animation: aurora 15s ease infinite;
+  }
+
+  .dark body {
+    background: linear-gradient(135deg,
+        #1e293b 0%,
+        #1e3a8a 25%,
+        #134e4a 50%,
+        #1e3a8a 75%,
+        #1e293b 100%);
+    background-size: 400% 400%;
+    animation: aurora 15s ease infinite;
   }
 
   h1,
@@ -106,11 +126,20 @@
 
 @layer components {
 
-  /* 3D Medical Glass */
+  /* Enhanced Glassmorphism Cards */
   .glass-panel-3d {
-    @apply backdrop-blur-md bg-white/60 dark:bg-slate-900/60 border border-white/40 dark:border-slate-700/50;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12);
+    @apply backdrop-blur-xl bg-white/70 dark:bg-slate-900/70 border border-white/60 dark:border-slate-700/60;
+    box-shadow:
+      0 8px 32px rgba(31, 38, 135, 0.15),
+      inset 0 1px 0 rgba(255, 255, 255, 0.4);
     transform-style: preserve-3d;
+  }
+
+  .glass-card {
+    @apply backdrop-blur-md bg-white/80 dark:bg-slate-900/80 border border-white/50 dark:border-slate-700/50;
+    box-shadow:
+      0 4px 24px rgba(31, 38, 135, 0.10),
+      inset 0 1px 0 rgba(255, 255, 255, 0.3);
   }
 
   /* Grid Background Pattern */
@@ -162,6 +191,20 @@
 
     50% {
       transform: translateY(-15px) rotate(1deg);
+    }
+  }
+
+  @keyframes aurora {
+    0% {
+      background-position: 0% 50%;
+    }
+
+    50% {
+      background-position: 100% 50%;
+    }
+
+    100% {
+      background-position: 0% 50%;
     }
   }
 

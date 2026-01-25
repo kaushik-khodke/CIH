@@ -45,7 +45,7 @@ function DashboardRouter() {
 function App() {
   return (
     <Router>
-      <div className="min-h-screen bg-background text-foreground">
+      <div className="min-h-screen text-foreground">
         <Navbar />
         <Routes>
           {/* Public routes */}

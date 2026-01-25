@@ -37,13 +37,7 @@ export function Landing() {
   ]
 
   return (
-    <div className="min-h-screen bg-background text-foreground overflow-hidden font-sans selection:bg-primary/30">
-
-      {/* Dynamic Background */}
-      <div className="fixed inset-0 -z-10 bg-background">
-        <div className="absolute inset-0 bg-grid-pattern opacity-[0.2]" />
-        <div className="absolute inset-0 mask-radial-faded bg-background/0" />
-      </div>
+    <div className="min-h-screen text-foreground overflow-hidden font-sans selection:bg-primary/30">
 
       {/* Hero Section */}
       <section className="relative min-h-screen flex items-center pt-20 pb-20 overflow-hidden perspective-1000">

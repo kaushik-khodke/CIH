@@ -40,14 +40,16 @@ def chat():
     data = request.json
     user_message = data.get('message', '')
     language = data.get('language', 'en')
-    user_id = data.get('user_id') 
+    user_id = data.get('user_id')
+    use_records = data.get('use_records', False)  # Get the toggle state
 
     print(f"📩 Chat Query: {user_message}")
+    print(f"🔐 Use Records: {use_records}")
 
     context_text = ""
     
-    # --- 1. SEARCH SUPABASE ---
-    if user_id:
+    # --- 1. SEARCH SUPABASE (ONLY IF TOGGLE IS ON) ---
+    if user_id and use_records:  # Added use_records check
         try:
             # Generate Vector for Question
             query_embedding = genai.embed_content(
@@ -75,6 +77,8 @@ def chat():
 
         except Exception as e:
             print(f"❌ Search Error: {e}")
+    elif user_id and not use_records:
+        print("📵 Records access OFF - answering without medical records")
 
     # --- 2. GENERATE ANSWER ---
     system_prompt = f"""

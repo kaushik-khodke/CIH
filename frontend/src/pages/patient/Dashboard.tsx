@@ -131,11 +131,6 @@ export default function Dashboard() {
 
   return (
     <div className="min-h-screen relative overflow-hidden font-sans selection:bg-primary/30">
-      {/* Dynamic Background */}
-      <div className="fixed inset-0 -z-10 bg-background">
-        <div className="absolute inset-0 bg-grid-pattern opacity-[0.2]" />
-        <div className="absolute inset-0 mask-radial-faded bg-background/0" />
-      </div>
 
       <div className="container mx-auto px-4 py-8">
         {/* Header */}
