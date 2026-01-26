@@ -73,6 +73,8 @@ export function Chat() {
   const [isListening, setIsListening] = useState(false)
   const [isSpeaking, setIsSpeaking] = useState(false)
   const [voiceError, setVoiceError] = useState<string | null>(null)
+  const [usedVoiceInput, setUsedVoiceInput] = useState(false) // Track if user used voice
+  const audioRef = useRef<HTMLAudioElement | null>(null)
 
   const recognitionRef = useRef<any>(null)
   const shouldListenRef = useRef(false)
@@ -92,6 +94,9 @@ export function Chat() {
     if (!shouldListenRef.current) {
       setInputValue('')
     }
+
+    // Mark that user is using voice input
+    setUsedVoiceInput(true)
 
     // Check browser support
     if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
@@ -187,6 +192,65 @@ export function Chat() {
     }
   }
 
+  // Play AI voice response
+  const playVoiceResponse = async (text: string) => {
+    try {
+      // Stop any currently playing audio first
+      if (audioRef.current) {
+        audioRef.current.pause()
+        audioRef.current.currentTime = 0
+        audioRef.current = null
+      }
+
+      // Also stop browser TTS just in case
+      window.speechSynthesis.cancel()
+
+      setIsSpeaking(true)
+
+      const response = await fetch('http://127.0.0.1:8000/synthesize_voice', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: text,
+          language: i18n.language || 'en',
+        }),
+      })
+
+      if (!response.ok) {
+        throw new Error('Voice synthesis failed')
+      }
+
+      const audioBlob = await response.blob()
+      const audioUrl = URL.createObjectURL(audioBlob)
+
+      // Create and play audio
+      const audio = new Audio(audioUrl)
+      audioRef.current = audio
+
+      audio.onended = () => {
+        setIsSpeaking(false)
+        URL.revokeObjectURL(audioUrl)
+        audioRef.current = null
+      }
+
+      audio.onerror = () => {
+        setIsSpeaking(false)
+        URL.revokeObjectURL(audioUrl)
+        audioRef.current = null
+        console.error('Audio playback error')
+      }
+
+      await audio.play()
+
+    } catch (error) {
+      console.error('Voice playback error:', error)
+      setIsSpeaking(false)
+      // Fallback to browser TTS if ElevenLabs fails
+      console.log('Falling back to browser TTS')
+      speakText(text)
+    }
+  }
+
   // Text to speech
   const speakText = (text: string) => {
     if ('speechSynthesis' in window) {
@@ -211,10 +275,22 @@ export function Chat() {
 
       const utterance = new SpeechSynthesisUtterance(cleanText)
       const voices = window.speechSynthesis.getVoices()
-      const preferredVoice = voices.find(v => v.name.includes('Google') || v.name.includes('Zira'))
+
+      // Prefer more natural, warm voices for empathy
+      const preferredVoice = voices.find(v =>
+        v.name.includes('Google') ||
+        v.name.includes('Zira') ||
+        v.name.includes('Natural') ||
+        v.name.includes('Enhanced') ||
+        (v.lang.startsWith('en') && v.name.includes('Female'))
+      )
 
       if (preferredVoice) utterance.voice = preferredVoice
-      utterance.rate = 0.9
+
+      // Optimize for warm, empathic delivery
+      utterance.rate = 0.85  // Slower for warmth (was 0.9)
+      utterance.pitch = 1.1  // Higher for friendliness
+      utterance.volume = 1.0
       utterance.onstart = () => setIsSpeaking(true)
       utterance.onend = () => setIsSpeaking(false)
       utterance.onerror = () => setIsSpeaking(false)
@@ -224,6 +300,13 @@ export function Chat() {
   }
 
   const stopSpeaking = () => {
+    // Stop ElevenLabs audio
+    if (audioRef.current) {
+      audioRef.current.pause()
+      audioRef.current.currentTime = 0
+      audioRef.current = null
+    }
+    // Also stop browser TTS (fallback)
     window.speechSynthesis.cancel()
     setIsSpeaking(false)
   }
@@ -246,13 +329,14 @@ export function Chat() {
     if (!textToSend.trim()) return
 
     console.log('📤 Sending message with use_records:', useRecords)
+    console.log('🎤 Used voice input:', usedVoiceInput)
 
     addMessage(textToSend, true)
     setInputValue('')
     setIsLoading(true)
 
     try {
-      const response = await fetch('http://127.0.0.1:5000/chat', {
+      const response = await fetch('http://127.0.0.1:8000/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -260,6 +344,7 @@ export function Chat() {
           language: i18n.language || 'en',
           user_id: user?.id,
           use_records: useRecords,
+          use_voice: usedVoiceInput, // Tell backend user used voice
         }),
       })
 
@@ -267,14 +352,19 @@ export function Chat() {
 
       if (result.success) {
         addMessage(result.response, false)
-        speakText(result.response)
+
+        // Auto-play voice response if user used voice input
+        if (usedVoiceInput) {
+          await playVoiceResponse(result.response)
+        }
       } else {
         addMessage(`⚠️ ${result.error}`, false)
       }
     } catch (error) {
-      addMessage('❌ Connection Error: Ensure the Python AI server is running.', false)
+      addMessage('❌ Connection Error: Ensure the FastAPI server is running on port 8000.', false)
     } finally {
       setIsLoading(false)
+      setUsedVoiceInput(false) // Reset voice input flag
     }
   }
 
@@ -395,7 +485,10 @@ export function Chat() {
                 </Button>
                 <Button
                   variant="default"
-                  onClick={() => handleSendMessage(inputValue)}
+                  onClick={() => {
+                    setUsedVoiceInput(true) // Mark that voice was used
+                    handleSendMessage(inputValue)
+                  }}
                   disabled={!inputValue.trim()}
                   className="rounded-full px-8"
                 >
@@ -469,9 +562,9 @@ export function Chat() {
                         </ReactMarkdown>
                       </div>
                       <button
-                        onClick={() => speakText(m.text)}
+                        onClick={() => playVoiceResponse(m.text)}
                         className="absolute -right-10 top-2 p-2 rounded-full hover:bg-primary/10 text-primary opacity-0 group-hover:opacity-100 transition-opacity"
-                        title="Read Aloud"
+                        title="Play Voice"
                       >
                         <Volume2 className="w-4 h-4" />
                       </button>
