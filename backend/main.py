@@ -74,16 +74,37 @@ async def root():
         "features": ["Chat", "Voice", "RAG", "Health Analysis"]
     }
 
+
+# In-memory storage for chat history (simple version for hackathon)
+# Format: { user_id: [ {"role": "user", "parts": ["msg"]}, {"role": "model", "parts": ["response"]} ] }
+chat_sessions = {}
+
 @app.post("/chat")
 async def chat(request: ChatRequest):
     """
-    Main chat endpoint with RAG support and optional voice output
+    Main chat endpoint with RAG support, context window, and optional voice output
     """
     try:
         print(f"📩 Chat Query: {request.message}")
         print(f"🎤 Use Voice: {request.use_voice}")
         print(f"🔐 Use Records: {request.use_records}")
         
+        user_id = request.user_id or "anonymous"
+        
+        # Initialize history for user if not exists
+        if user_id not in chat_sessions:
+            chat_sessions[user_id] = []
+        
+        # Get recent history (limit to last 10 messages for context window management)
+        recent_history = chat_sessions[user_id][-10:]
+        
+        # Format history for prompt
+        history_text = ""
+        for msg in recent_history:
+            role = "User" if msg["role"] == "user" else "Assistant"
+            content = msg["parts"][0]
+            history_text += f"{role}: {content}\n"
+
         context_text = ""
         
         # Search medical records if enabled
@@ -112,7 +133,7 @@ async def chat(request: ChatRequest):
         print(f"📝 Detail mode: {wants_detail}")
         
         # Build simple, adaptive system prompt
-        if is_greeting:
+        if is_greeting and not history_text: # Only use greeting prompt if it's the start
             # Simple conversational prompt for greetings
             system_prompt = f"""
 You are a friendly Healthcare AI assistant. The user sent a greeting or casual message.
@@ -130,43 +151,37 @@ Language: {request.language}
         else:
             # Structured medical response prompt
             system_prompt = f"""
-You are a Healthcare AI that speaks in SIMPLE, EVERYDAY language.
+You are a friendly, empathetic Healthcare AI. 
 
-LANGUAGE: Use words a child understands ("tummy" not "abdomen", "pain" not "discomfort").
-SCOPE: Only healthcare questions. For others: "I only help with health questions. 💙"
+PREVIOUS CONVERSATION HISTORY:
+{history_text}
 
-RESPONSE LENGTH: {'DETAILED - 2-3 sentences per section' if wants_detail else 'CONCISE - 1 SHORT sentence per section'}
+CONTEXT FROM RECORDS: {context_text}
 
-CONTEXT: {context_text}
+CORE INSTRUCTIONS:
+1. **LANGUAGE**: STRICTLY Match the user's language and script. 
+   - If user asks in English -> Answer in English.
+   - If user asks in Hindi -> Answer in Hindi.
+   - If user asks in Hinglish (Hindi written in English) -> Answer in Hinglish.
+   
+2. **TONE**: Balanced and Professional yet Caring. 
+   - **Show Empathy appropriately**: If the user mentions pain, sickness, or worry, START with a brief validating phrase (e.g., "I'm sorry to hear you're not feeling well" or "That sounds painful"). 
+   - **Do NOT overdo it**: Avoid being overly dramatic or flowery. Keep it grounded.
+   - For general information questions (e.g., "benefits of turmeric"), skip the empathy and go straight to the answer.
 
-MANDATORY FORMAT - Always use all 6 sections:
+3. **FORMAT**: 
+   - Start with a direct, helpful answer (1-2 sentences).
+   - Use **bullet points** for lists (symptoms, causes, tips) to make it readable.
+   - End with a short, encouraging closing or a simple tip.
+   - Do NOT force any specific section headers. Flow naturally.
 
-### 💙 Care
-One caring sentence.
+4. **medical_scope**: Only answer health/wellness questions. For others, politely decline.
 
-### 🔍 Causes
-2-3 causes as bullet points (one line each).
-
-### 🔬 Science
-Explain in simple words {'(2-3 sentences)' if wants_detail else '(1 sentence)'}.
-
-### 🌿 Ayurveda
-1-2 natural remedies {'with brief explanation' if wants_detail else '(short)'}.
-
-### 💊 Solution
-Treatment in plain English {'(2 sentences)' if wants_detail else '(1 sentence)'}.
-
-### ✨ Tip  
-ONE action to do now (one sentence).
-
-SIMPLE WORDS:
-- "high blood pressure" not "hypertension"
-- "pain reliever" not "analgesic"
-- "drink water" not "hydrate"
-- "swelling" not "inflammation"
-
-Language: {request.language}
+Language Guidelines:
+- Keep sentences short and clear.
+- Use simple words (e.g., "tummy" for "abdomen" is okay if context fits, but standard simple English/Hinglish is best).
 """
+
         
         # Generate AI response with retry logic
         max_retries = 3
@@ -220,6 +235,11 @@ Language: {request.language}
         if not ai_text:
             print("📝 Using fallback response")
             ai_text = f"I understand you're asking about {request.message}. I'm experiencing high demand right now. Could you please try again in a moment? In the meantime, if this is urgent, please consult a healthcare professional. 💙"
+        else:
+            # Store conversation in history if response was successful
+            if user_id in chat_sessions:
+                chat_sessions[user_id].append({"role": "user", "parts": [request.message]})
+                chat_sessions[user_id].append({"role": "model", "parts": [ai_text]})
         
         # Generate voice if requested
         audio_url = None
@@ -319,17 +339,58 @@ async def analyze_health(request: HealthAnalysisRequest):
         text_records = await rag_service.get_patient_records(request.user_id)
         
         if not text_records:
-            raise HTTPException(
-                status_code=404,
-                detail="No medical records found for analysis"
-            )
+            # Still allow analysis if no records, but result will be "Insufficient Data"
+            # But normally we might want to return early. 
+            # The prompt logic handles empty records via analyze_risk returning nulls.
+            pass
         
         # Run ML analysis
         analysis_result = analyze_risk(text_records)
         
+        # Generate Comprehensive Advice using Gemini
+        vitals = analysis_result['vitals_detected']
+        vitals_str = ", ".join([f"{k}: {v}" for k, v in vitals.items() if v is not None])
+        if not vitals_str:
+            vitals_str = "No specific vitals extracted from records."
+
+        prompt = f"""
+        You are a senior medical consultant. 
+        Patient Vitals from records: {vitals_str}
+        Risk Assessment: {analysis_result['risk_level']}
+        
+        Task:
+        1. Provide a COMPREHENSIVE health analysis (long advice). Explain what the vitals mean in simple terms. If data is insufficient, give general wellness advice but mention what data is missing.
+        2. Provide 3 specific, actionable tips.
+        3. Formulate a direct question to ask the user if they want more specific help (e.g., "Would you like a diet plan?").
+        
+        Output purely in JSON format:
+        {{
+            "analysis_text": "Your detailed analysis here...",
+            "tips": ["Tip 1", "Tip 2", "Tip 3"],
+            "follow_up_topic": "Question to ask user"
+        }}
+        """
+                
+        try:
+            gemini_response = gemini_model.generate_content(prompt)
+            # Simple cleanup to ensure valid JSON
+            text_resp = gemini_response.text.replace("```json", "").replace("```", "").strip()
+            import json
+            ai_insights = json.loads(text_resp)
+        except Exception as e:
+            print(f"⚠️ Gemini Analysis Failed: {e}")
+            ai_insights = {
+                "analysis_text": "We analyzed your available records. Please consult a doctor for a detailed review.",
+                "tips": ["Stay hydrated", "Monitor your vitals regularly", "Sleep 7-8 hours"],
+                "follow_up_topic": "Would you like to know more?"
+            }
+
         return {
             "success": True,
-            "prediction": analysis_result
+            "prediction": analysis_result,
+            "detailed_analysis": ai_insights["analysis_text"],
+            "tips": ai_insights["tips"],
+            "follow_up_prompt": ai_insights["follow_up_topic"]
         }
         
     except Exception as e:

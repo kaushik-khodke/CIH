@@ -29,12 +29,15 @@ def parse_medical_text(text_data):
     Extracts numerical vitals from unstructured text using Regex.
     Example Input: "Patient BP is 150/90 and sugar is 200mg/dl"
     """
+
     data = {
-        'systolic': 120,  # Defaults
-        'diastolic': 80,
-        'sugar': 100,
-        'heart_rate': 72,
-        'age': 30
+        'systolic': None,
+        'diastolic': None,
+        'sugar': None,
+        'heart_rate': None,
+        'age': None,
+        'height': None,
+        'weight': None
     }
     
     # Extract BP (e.g., "150/90" or "140 / 90")
@@ -58,39 +61,64 @@ def parse_medical_text(text_data):
     if age_match:
         data['age'] = int(age_match.group(1))
 
-    return [
-        data['systolic'], 
-        data['diastolic'], 
-        data['sugar'], 
-        data['heart_rate'], 
-        data['age']
-    ]
+    # Extract Height (e.g., "175 cm")
+    height_match = re.search(r'(\d{2,3})\s*(cm|centimeters)', text_data, re.IGNORECASE)
+    if height_match:
+        data['height'] = int(height_match.group(1))
+
+    # Extract Weight (e.g., "70 kg")
+    weight_match = re.search(r'(\d{2,3})\s*(kg|kilograms)', text_data, re.IGNORECASE)
+    if weight_match:
+        data['weight'] = int(weight_match.group(1))
+
+    return data
 
 def analyze_risk(text_records):
     """
     Main function called by API. 
     1. Parses text -> numbers.
-    2. Predicts using Random Forest.
+    2. Predicts using Random Forest (if enough data).
     """
     # Combine all records into one string for analysis
-    full_text = " ".join(text_records)
+    full_text = " ".join(text_records) if text_records else ""
     
     # 1. Parse
     features = parse_medical_text(full_text)
     
-    # 2. Predict
-    # Reshape because model expects a list of rows, we give it 1 row
-    prediction_index = rf_model.predict([features])[0]
+    # 2. Predict (Only if we have the critical vitals: BP, Sugar, HR, Age)
+    risk_status = "Unknown"
     
-    # Map back to human readable
-    status_map = {0: "Healthy", 1: "Warning", 2: "Critical"}
-    risk_status = status_map[prediction_index]
+    if (features['systolic'] is not None and 
+        features['diastolic'] is not None and 
+        features['sugar'] is not None and 
+        features['age'] is not None):
+        
+        # Prepare input for model [Systolic, Diastolic, Sugar, HR, Age]
+        # Use 72 for HR if missing but others present, just for prediction sake
+        hr_val = features['heart_rate'] if features['heart_rate'] is not None else 72
+        
+        input_data = [
+            features['systolic'],
+            features['diastolic'],
+            features['sugar'],
+            hr_val,
+            features['age']
+        ]
+        
+        prediction_index = rf_model.predict([input_data])[0]
+        status_map = {0: "Healthy", 1: "Warning", 2: "Critical"}
+        risk_status = status_map[prediction_index]
+    else:
+        risk_status = "Insufficient Data"
     
     return {
         "risk_level": risk_status,
         "vitals_detected": {
-            "bp": f"{features[0]}/{features[1]}",
-            "sugar": features[2],
-            "heart_rate": features[3]
+            "bp": f"{features['systolic']}/{features['diastolic']}" if features['systolic'] and features['diastolic'] else None,
+            "sugar": features['sugar'],
+            "heart_rate": features['heart_rate'],
+            "height": features['height'],
+            "weight": features['weight'],
+            "age": features['age']
         }
     }

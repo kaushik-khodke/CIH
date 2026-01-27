@@ -25,11 +25,21 @@ function LoadingSpinner() {
   )
 }
 
+
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth()
 
   if (loading) return <LoadingSpinner />
   if (!user) return <Navigate to="/login" replace />
+
+  return <React.Suspense fallback={<LoadingSpinner />}>{children}</React.Suspense>
+}
+
+function PublicRoute({ children }: { children: React.ReactNode }) {
+  const { user, loading } = useAuth()
+
+  if (loading) return <LoadingSpinner />
+  if (user) return <Navigate to="/dashboard" replace />
 
   return <React.Suspense fallback={<LoadingSpinner />}>{children}</React.Suspense>
 }
@@ -49,9 +59,30 @@ function App() {
         <Navbar />
         <Routes>
           {/* Public routes */}
-          <Route path="/" element={<Landing />} />
-          <Route path="/login" element={<Login />} />
-          <Route path="/signup" element={<Signup />} />
+          <Route
+            path="/"
+            element={
+              <PublicRoute>
+                <Landing />
+              </PublicRoute>
+            }
+          />
+          <Route
+            path="/login"
+            element={
+              <PublicRoute>
+                <Login />
+              </PublicRoute>
+            }
+          />
+          <Route
+            path="/signup"
+            element={
+              <PublicRoute>
+                <Signup />
+              </PublicRoute>
+            }
+          />
 
           {/* Protected routes */}
           <Route
@@ -110,5 +141,6 @@ function App() {
     </Router>
   )
 }
+
 
 export default App

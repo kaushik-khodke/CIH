@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
+import { useLocation } from 'react-router-dom'
 import { Card, CardContent } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
@@ -63,6 +64,7 @@ function VoiceWaveform() {
 export function Chat() {
   const { t, i18n } = useTranslation()
   const { user } = useAuth()
+  const location = useLocation() // Import useLocation
 
   const [messages, setMessages] = useState<Message[]>([])
   const [inputValue, setInputValue] = useState('')
@@ -79,6 +81,7 @@ export function Chat() {
   const recognitionRef = useRef<any>(null)
   const shouldListenRef = useRef(false)
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const hasAutoSentRef = useRef(false) // Ref to prevent double sending
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -87,6 +90,24 @@ export function Chat() {
   useEffect(() => {
     scrollToBottom()
   }, [messages])
+
+  // Handle auto-send from redirect
+  useEffect(() => {
+    if (location.state?.autoSend && location.state?.prompt && !hasAutoSentRef.current) {
+      hasAutoSentRef.current = true
+      handleSendMessage(location.state.prompt)
+      // Clear state to prevent re-send on refresh (though location state persists, ref handles it)
+      window.history.replaceState({}, document.title)
+    }
+  }, [location.state])
+
+  // Cleanup audio on unmount
+  useEffect(() => {
+    return () => {
+      stopSpeaking()
+      stopListening()
+    }
+  }, []) // Empty dependency array ensures this runs only on mount/unmount
 
   // Voice Recognition with proper error handling
   const startListening = () => {
@@ -324,6 +345,7 @@ export function Chat() {
 
   const handleSendMessage = async (overrideText?: string) => {
     stopListening()
+    stopSpeaking() // Stop any current audio when user sends new message
     const textToSend = overrideText || inputValue
 
     if (!textToSend.trim()) return

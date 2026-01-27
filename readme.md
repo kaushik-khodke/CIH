@@ -73,7 +73,19 @@ cd chat
 
 ### 2️⃣ Environment Configuration
 
-Create a `.env` file in the **root directory** (`chat/`) with the following:
+⚠️ **CRITICAL:** This step is required or you'll see a white screen when running the app!
+
+Create a `.env` file in the **frontend folder** (`chat/frontend/`) by copying the template:
+
+```bash
+# Copy the example file
+cp .env.example .env
+
+# On Windows PowerShell:
+Copy-Item .env.example .env
+```
+
+Then edit the `.env` file and replace all placeholder values with your actual API keys:
 
 ```env
 # Supabase Configuration
@@ -92,7 +104,7 @@ GEMINI_API_KEY=your_gemini_api_key
 ELEVENLABS_API_KEY=your_elevenlabs_api_key
 ```
 
-> ⚠️ **Important:** Never commit the `.env` file to Git. It's already in `.gitignore`.
+
 
 ### 3️⃣ Supabase Database Setup
 
@@ -202,6 +214,31 @@ chat/
 ---
 
 ## 🔧 Troubleshooting
+
+### ⚠️ White Screen / Blank Page (MOST COMMON ISSUE)
+
+**Symptoms:** Frontend loads but shows only a white/blank screen
+
+**Cause:** Missing `.env` file with environment variables
+
+**Solution:**
+1. Make sure you created the `.env` file in the root `chat/` directory (NOT in the frontend folder)
+2. Copy from `.env.example`:
+   ```bash
+   cp .env.example .env
+   # Windows: Copy-Item .env.example .env
+   ```
+3. Fill in ALL the required values in `.env`:
+   - `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (from Supabase dashboard)
+   - `VITE_PINATA_API_KEY`, `VITE_PINATA_SECRET_KEY`, `VITE_PINATA_JWT` (from Pinata)
+   - `GEMINI_API_KEY` and `ELEVENLABS_API_KEY` (from their respective services)
+4. **Restart the frontend dev server** after creating the `.env` file
+5. Check browser console (F12) for any error messages
+
+**Verification:**
+- Open browser console (F12 → Console tab)
+- Look for environment variable errors like `undefined` or `Cannot read property`
+- The console should show: `🔧 Initializing Supabase: { url: 'https://...', hasKey: true }`
 
 ### Frontend doesn't start
 - Make sure Node.js 18+ is installed: `node --version`
