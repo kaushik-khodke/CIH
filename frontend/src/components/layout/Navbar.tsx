@@ -10,7 +10,6 @@ import {
   Menu,
   Search,
   ShieldCheck,
-  User as UserIcon,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
@@ -164,7 +163,13 @@ function CommandPalette({
   )
 }
 
-export function Navbar() {
+// ... imports
+
+interface NavbarProps {
+  isVisible?: boolean
+}
+
+export function Navbar({ isVisible = true }: NavbarProps) {
   const { user, role, signOut } = useAuth()
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -235,38 +240,7 @@ export function Navbar() {
     [user, role]
   )
 
-  /* ... */
   const isActive = (to: string) => pathname === to || pathname.startsWith(to + '/')
-
-  // Auto-hide logic
-  const [isVisible, setIsVisible] = useState(true)
-
-  useEffect(() => {
-    let timeoutId: NodeJS.Timeout
-
-    const showNavbar = () => {
-      setIsVisible(true)
-      clearTimeout(timeoutId)
-      timeoutId = setTimeout(() => {
-        setIsVisible(false)
-      }, 5000)
-    }
-
-    const handleMouseMove = (e: MouseEvent) => {
-      if (e.clientY < 50) {
-        showNavbar()
-      }
-    }
-
-    // Start timer on mount
-    showNavbar()
-
-    window.addEventListener('mousemove', handleMouseMove)
-    return () => {
-      window.removeEventListener('mousemove', handleMouseMove)
-      clearTimeout(timeoutId)
-    }
-  }, [])
 
   return (
     <>
@@ -276,6 +250,7 @@ export function Navbar() {
         animate={{ y: isVisible ? 0 : -100 }}
         transition={{ duration: 0.3, ease: 'easeInOut' }}
       >
+
         <div className="glass-panel">
           <div className="container mx-auto px-4 h-16 flex items-center justify-between gap-3">
             {/* Brand */}

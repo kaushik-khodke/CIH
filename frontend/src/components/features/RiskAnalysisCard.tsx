@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import ReactMarkdown from 'react-markdown'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { Activity, Heart, AlertTriangle, CheckCircle, Thermometer, Ruler, Weight, ArrowRight } from 'lucide-react'
@@ -182,9 +183,9 @@ export function RiskAnalysisCard() {
             {/* 3. Detailed AI Analysis */}
             <div className="bg-white border border-slate-200 p-4 rounded-lg">
               <h4 className="font-semibold text-sm mb-2 text-slate-800">Compresensive Analysis:</h4>
-              <p className="text-sm text-slate-600 leading-relaxed">
-                {result.detailed_analysis}
-              </p>
+              <div className="prose prose-sm prose-slate max-w-none text-slate-600 leading-relaxed">
+                <ReactMarkdown>{result.detailed_analysis}</ReactMarkdown>
+              </div>
             </div>
 
             {/* 4. Tips */}

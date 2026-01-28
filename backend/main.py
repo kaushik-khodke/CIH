@@ -359,13 +359,17 @@ async def analyze_health(request: HealthAnalysisRequest):
         Risk Assessment: {analysis_result['risk_level']}
         
         Task:
-        1. Provide a COMPREHENSIVE health analysis (long advice). Explain what the vitals mean in simple terms. If data is insufficient, give general wellness advice but mention what data is missing.
+        1. Provide a COMPREHENSIVE health analysis (long advice). 
+           - Use **Markdown** formatting. 
+           - **Bold** key medical terms and risk factors.
+           - Use bullet points if listing multiple observations.
+           - Explain what the vitals mean in simple terms.
         2. Provide 3 specific, actionable tips.
-        3. Formulate a direct question to ask the user if they want more specific help (e.g., "Would you like a diet plan?").
+        3. Formulate a direct question to ask the user if they want more specific help.
         
         Output purely in JSON format:
         {{
-            "analysis_text": "Your detailed analysis here...",
+            "analysis_text": "Your detailed markdown analysis here...",
             "tips": ["Tip 1", "Tip 2", "Tip 3"],
             "follow_up_topic": "Question to ask user"
         }}

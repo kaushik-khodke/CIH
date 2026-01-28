@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState } from 'react'
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom'
 import { Navbar } from '@/components/layout/Navbar'
 import { Landing } from '@/pages/Landing'
@@ -53,90 +53,117 @@ function DashboardRouter() {
 }
 
 function App() {
+  const [isVisible, setIsVisible] = useState(true)
+  const lastScrollY = React.useRef(0)
+
+  // Auto-hide Navbar on scroll
+  React.useEffect(() => {
+    const handleScroll = () => {
+      const currentScrollY = window.scrollY
+      if (currentScrollY > 50) {
+        // Hide if scrolling down, Show if scrolling up
+        if (currentScrollY > lastScrollY.current) {
+          setIsVisible(false)
+        } else {
+          setIsVisible(true)
+        }
+      } else {
+        // Always show at top
+        setIsVisible(true)
+      }
+      lastScrollY.current = currentScrollY
+    }
+
+    window.addEventListener('scroll', handleScroll, { passive: true })
+    return () => window.removeEventListener('scroll', handleScroll)
+  }, [])
+
   return (
     <Router>
-      <div className="min-h-screen text-foreground">
-        <Navbar />
-        <Routes>
-          {/* Public routes */}
-          <Route
-            path="/"
-            element={
-              <PublicRoute>
-                <Landing />
-              </PublicRoute>
-            }
-          />
-          <Route
-            path="/login"
-            element={
-              <PublicRoute>
-                <Login />
-              </PublicRoute>
-            }
-          />
-          <Route
-            path="/signup"
-            element={
-              <PublicRoute>
-                <Signup />
-              </PublicRoute>
-            }
-          />
+      <div className="min-h-screen text-foreground pt-16">
+        <Navbar isVisible={isVisible} />
+        <div className="min-h-screen">
+          <Routes>
+            {/* Public routes */}
+            <Route
+              path="/"
+              element={
+                <PublicRoute>
+                  <Landing />
+                </PublicRoute>
+              }
+            />
+            <Route
+              path="/login"
+              element={
+                <PublicRoute>
+                  <Login />
+                </PublicRoute>
+              }
+            />
+            <Route
+              path="/signup"
+              element={
+                <PublicRoute>
+                  <Signup />
+                </PublicRoute>
+              }
+            />
 
-          {/* Protected routes */}
-          <Route
-            path="/dashboard"
-            element={
-              <ProtectedRoute>
-                <DashboardRouter />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/patient/records"
-            element={
-              <ProtectedRoute>
-                <Records />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/patient/consent"
-            element={
-              <ProtectedRoute>
-                <PatientConsent />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/patient/chat"
-            element={
-              <ProtectedRoute>
-                <Chat />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/doctor/scan"
-            element={
-              <ProtectedRoute>
-                <Scan />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/doctor/patient/:patientId"
-            element={
-              <ProtectedRoute>
-                <PatientView />
-              </ProtectedRoute>
-            }
-          />
+            {/* Protected routes */}
+            <Route
+              path="/dashboard"
+              element={
+                <ProtectedRoute>
+                  <DashboardRouter />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/patient/records"
+              element={
+                <ProtectedRoute>
+                  <Records />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/patient/consent"
+              element={
+                <ProtectedRoute>
+                  <PatientConsent />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/patient/chat"
+              element={
+                <ProtectedRoute>
+                  <Chat />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/doctor/scan"
+              element={
+                <ProtectedRoute>
+                  <Scan />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/doctor/patient/:patientId"
+              element={
+                <ProtectedRoute>
+                  <PatientView />
+                </ProtectedRoute>
+              }
+            />
 
-          {/* 404 */}
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+            {/* 404 */}
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </div>
       </div>
     </Router>
   )
