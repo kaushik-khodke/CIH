@@ -8,10 +8,11 @@ from dotenv import load_dotenv
 from typing import Optional
 import io
 import time
+import json
 
 from voice_service import VoiceService
 from rag_service import RAGService
-from ml_engine import analyze_risk
+from ml_engine import analyze_risk, parse_medical_text
 
 # Load environment variables
 load_dotenv(os.path.join(os.path.dirname(__file__), '..', '.env'))
@@ -31,6 +32,7 @@ app.add_middleware(
 # Initialize Services
 genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
 gemini_model = genai.GenerativeModel('gemini-2.5-flash')
+chat_sessions = {}
 
 voice_service = VoiceService(api_key=os.getenv("ELEVENLABS_API_KEY"))
 rag_service = RAGService(
@@ -62,9 +64,278 @@ class DocumentProcessRequest(BaseModel):
 class HealthAnalysisRequest(BaseModel):
     user_id: str
 
+class PharmacyChatRequest(BaseModel):
+    message: str
+    patient_id: str
+    language: str = "en"
+    use_voice: bool = False
+
 # ==========================================
 # ROUTES
 # ==========================================
+from pharmacy_orchestrator import PharmacyOrchestrator
+pharmacy_orchestrator = PharmacyOrchestrator()
+pharmacy_service = pharmacy_orchestrator.service # For context fetching
+
+@app.post("/pharmacy/chat")
+async def pharmacy_chat(request: PharmacyChatRequest):
+    """
+    Expert Pharmacy Agent endpoint. 
+    Uses clinical pharmacist persona and pharmacy-specific tools.
+    """
+    try:
+        print(f"💊 Pharmacy Query: {request.message}")
+        
+        # 1. Fetch Context
+        profile = await pharmacy_service.get_patient_profile(request.patient_id)
+        health_summary = await pharmacy_service.get_patient_health_summary(request.patient_id)
+        order_history = await pharmacy_service.get_patient_orders(request.patient_id)
+        refill_candidates = await pharmacy_service.get_refill_candidates(request.patient_id)
+        
+        # 2. Build Expert Pharmacist Prompt
+        system_prompt = f"""
+You are the **Expert Pharmacy Agent** for MyHealthChain. 
+You are a **senior clinical pharmacist AI**.
+
+PATIENT PROFILE: {json.dumps(profile)}
+HEALTH SUMMARY: {json.dumps(health_summary)}
+ORDER HISTORY: {json.dumps(order_history)}
+PROACTIVE REFILL ALERTS: {json.dumps(refill_candidates)}
+
+YOUR CORE RESPONSIBILITIES:
+1. **Clinical Safety**: Collect age, allergies, chronic conditions, and current meds if not in profile.
+2. **Grounding**: ONLY recommend medicines found in the database. Use tools (search_medicines) to check stock and prescription status.
+3. **Safety Policies**: 
+   - If `prescription_required` is true, explain you need a valid prescription.
+   - Escalate emergencies (chest pain, stroke, etc.) to ER immediately.
+4. **Commerce**: Offer order drafting ONLY after clinical suitability is confirmed.
+5. **Proactive**: If there are refill alerts, mention them if relevant or at the end of the conversation.
+
+TONE: Professional, caring, and authoritative in pharmacy matters.
+
+You have access to tools. If you need to search for a medicine, create an order, or check refills, call the appropriate function.
+"""
+
+        # 3. Initialize Agent with local tools
+        tools = [
+            {
+                "function_declarations": [
+                    {
+                        "name": "get_medicines",
+                        "description": "Search medicines table by name.",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "query": {"type": "string", "description": "Medicine name to search for."},
+                                "limit": {"type": "integer"}
+                            },
+                            "required": ["query"]
+                        }
+                    },
+                    {
+                        "name": "get_patient_orders",
+                        "description": "Fetch a patient’s order history.",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "patient_id": {"type": "string", "description": "Patient UUID."},
+                                "limit": {"type": "integer"}
+                            },
+                            "required": ["patient_id"]
+                        }
+                    },
+                    {
+                        "name": "create_order_draft",
+                        "description": "Create a draft order and items for a patient.",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "patient_id": {"type": "string"},
+                                "channel": {"type": "string"},
+                                "items": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "medicine_id": {"type": "string"},
+                                            "qty": {"type": "integer"},
+                                            "dosage_text": {"type": "string"},
+                                            "frequency_per_day": {"type": "integer"},
+                                            "days_supply": {"type": "integer"}
+                                        }
+                                    }
+                                }
+                            },
+                            "required": ["patient_id", "items"]
+                        }
+                    },
+                    {
+                        "name": "finalize_order",
+                        "description": "Perform final safety + stock check and commit the order.",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "order_id": {"type": "string"}
+                            },
+                            "required": ["order_id"]
+                        }
+                    },
+                    {
+                        "name": "create_refill_alert",
+                        "description": "Store a predicted run-out for proactive outreach.",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "patient_id": {"type": "string"},
+                                "medicine_id": {"type": "string"},
+                                "predicted_runout_date": {"type": "string", "description": "YYYY-MM-DD"}
+                            },
+                            "required": ["patient_id", "medicine_id", "predicted_runout_date"]
+                        }
+                    },
+                    {
+                        "name": "get_refill_alerts",
+                        "description": "Fetch pending refill alerts for a patient.",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "patient_id": {"type": "string"}
+                            },
+                            "required": ["patient_id"]
+                        }
+                    },
+                    {
+                        "name": "log_notification",
+                        "description": "Insert a notification record.",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "patient_id": {"type": "string"},
+                                "channel": {"type": "string"},
+                                "type": {"type": "string"},
+                                "payload": {"type": "object"},
+                                "status": {"type": "string"}
+                            },
+                            "required": ["patient_id", "channel", "type", "payload"]
+                        }
+                    }
+                ]
+            }
+        ]
+
+        # Use 2.5 flash as it is the available version in this environment
+        agent_model = genai.GenerativeModel('gemini-2.5-flash', tools=tools)
+        chat = agent_model.start_chat()
+        
+        # Initial message
+        response = chat.send_message(f"{system_prompt}\n\nUSER MESSAGE: {request.message}")
+        
+        # Robust Tool Loop
+        max_iterations = 5
+        iteration = 0
+        
+        while iteration < max_iterations:
+            # Check if there's a function call
+            if not response.candidates[0].content.parts[0].function_call:
+                break
+                
+            fc = response.candidates[0].content.parts[0].function_call
+            tool_name = fc.name
+            args = fc.args
+            
+            print(f"🛠️ Calling Tool: {tool_name} with {args}")
+            
+            tool_result = None
+            try:
+                # Direct dispatch to orchestrator which handles parameter parsing
+                if tool_name == "get_medicines":
+                    tool_result = await pharmacy_orchestrator.get_medicines(args)
+                elif tool_name == "get_patient_orders":
+                    tool_result = await pharmacy_orchestrator.get_patient_orders(args)
+                elif tool_name == "create_order_draft":
+                    tool_result = await pharmacy_orchestrator.create_order_draft(args)
+                elif tool_name == "finalize_order":
+                    tool_result = await pharmacy_orchestrator.finalize_order(args)
+                elif tool_name == "create_refill_alert":
+                    tool_result = await pharmacy_orchestrator.create_refill_alert(args)
+                elif tool_name == "get_refill_alerts":
+                    tool_result = await pharmacy_orchestrator.get_refill_alerts(args)
+                elif tool_name == "log_notification":
+                    tool_result = await pharmacy_orchestrator.log_notification(args)
+                else:
+                    tool_result = {"error": f"Tool {tool_name} not found."}
+            except Exception as tool_err:
+                print(f"❌ Tool Error ({tool_name}): {tool_err}")
+                tool_result = {"error": str(tool_err)}
+
+            # Send tool response back to Gemini
+            response = chat.send_message(
+                genai.protos.Content(
+                    parts=[genai.protos.Part(
+                        function_response=genai.protos.FunctionResponse(
+                            name=tool_name,
+                            response={'result': tool_result}
+                        )
+                    )]
+                )
+            )
+            iteration += 1
+
+        ai_text = response.text
+
+        # Generate voice if requested
+        audio_url = None
+        if request.use_voice:
+            audio_data = await voice_service.synthesize_empathic(ai_text, request.language)
+            if audio_data: audio_url = "audio_generated"
+
+        return ChatResponse(success=True, response=ai_text, audio_url=audio_url)
+    except Exception as e:
+        print(f"❌ Pharmacy Chat Error: {e}")
+        import traceback
+        traceback.print_exc()
+        return ChatResponse(success=False, response="I'm having trouble with my pharmacy records. Please try again.", error=str(e))
+
+# ==========================================
+# ROUTES
+# ==========================================
+
+@app.post("/health_trends")
+async def get_health_trends(request: HealthAnalysisRequest):
+    """
+    Get historical health trends (BP, Sugar, etc.) from uploaded records.
+    """
+    try:
+        # Fetch records with timestamps
+        history = await rag_service.get_patient_records_with_dates(request.user_id)
+        
+        timeline = []
+        
+        for record in history:
+            # Parse vitals from this specific document
+            # Use same cleaning as ml_engine
+            clean_text = record['text'].lower().replace(':', ' ').replace('-', ' ').replace('\n', ' ').replace('*', ' ').replace('#', ' ')
+            vitals = parse_medical_text(clean_text) # Re-use the robust function
+            
+            # Only include if at least one key metric is found
+            if any(v is not None for v in [vitals['systolic'], vitals['sugar'], vitals['heart_rate'], vitals['weight']]):
+                timeline.append({
+                    "date": record['date'],
+                    "systolic": vitals['systolic'],
+                    "diastolic": vitals['diastolic'],
+                    "sugar": vitals['sugar'],
+                    "heart_rate": vitals['heart_rate'],
+                    "weight": vitals['weight']
+                })
+        
+        return {
+            "success": True,
+            "timeline": timeline
+        }
+        
+    except Exception as e:
+        print(f"❌ Trends Error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/")
 async def root():
@@ -215,8 +486,10 @@ Language Guidelines:
                         time.sleep(retry_delay)
                         retry_delay *= 2
                     
+        # ... (inside loop)
             except Exception as gemini_error:
                 error_msg = str(gemini_error)
+                last_error_msg = error_msg # Capture for fallback
                 print(f"⚠️ Gemini API Error (attempt {attempt + 1}): {error_msg}")
                 
                 # Check if it's a rate limit error
@@ -234,7 +507,9 @@ Language Guidelines:
         # If no response after retries, use fallback
         if not ai_text:
             print("📝 Using fallback response")
-            ai_text = f"I understand you're asking about {request.message}. I'm experiencing high demand right now. Could you please try again in a moment? In the meantime, if this is urgent, please consult a healthcare professional. 💙"
+            # Include the error for debugging
+            debug_info = f" (Error: {last_error_msg})" if 'last_error_msg' in locals() else ""
+            ai_text = f"I'm sorry, I couldn't process that request right now.{debug_info} Please try again in a moment. 💙"
         else:
             # Store conversation in history if response was successful
             if user_id in chat_sessions:
@@ -346,6 +621,7 @@ async def analyze_health(request: HealthAnalysisRequest):
         
         # Run ML analysis
         analysis_result = analyze_risk(text_records)
+        print(f"🔬 ML/Regex Result: {analysis_result}")
         
         # Generate Comprehensive Advice using Gemini
         vitals = analysis_result['vitals_detected']
@@ -354,33 +630,78 @@ async def analyze_health(request: HealthAnalysisRequest):
             vitals_str = "No specific vitals extracted from records."
 
         prompt = f"""
-        You are a senior medical consultant. 
-        Patient Vitals from records: {vitals_str}
+        You are a smart medical AI assistant.
+        Patient Vitals (pre-extracted): {vitals_str}
         Risk Assessment: {analysis_result['risk_level']}
+        Patient Records: {text_records}
         
         Task:
-        1. Provide a COMPREHENSIVE health analysis (long advice). 
-           - Use **Markdown** formatting. 
-           - **Bold** key medical terms and risk factors.
-           - Use bullet points if listing multiple observations.
-           - Explain what the vitals mean in simple terms.
-        2. Provide 3 specific, actionable tips.
-        3. Formulate a direct question to ask the user if they want more specific help.
+        1. Extract ANY missing vitals from the Patient Records text if they are invalid/missing in the "Patient Vitals" above.
+           Look closely for: Blood Pressure, Sugar/Glucose, Heart Rate, Weight, Age, Blood Group.
+           BE AGGRESSIVE. If you see "Age: 35", extract 35. If you see "BP 120/80", extract "120/80".
+        2. Provide a concise, beautifully formatted health advice summary.
+           - Not too short, not too long (approx 100-150 words).
+           - **FORMATTING RULES (STRICT):**
+             * **NO PARAGRAPHS**. Write everything as bullet points.
+             * Use **Markdown Headings** (###) for sections.
+             * Use **Bold** for key extracted facts.
+             * Style: Clean, Professional, Direct.
+        3. Provide 3 specific, actionable tips.
+        4. Formulate a short follow-up question.
         
         Output purely in JSON format:
         {{
-            "analysis_text": "Your detailed markdown analysis here...",
+            "analysis_text": "Markdown formatted advice here...",
             "tips": ["Tip 1", "Tip 2", "Tip 3"],
-            "follow_up_topic": "Question to ask user"
+            "follow_up_topic": "Question to ask user",
+            "extracted_vitals": {{
+                "bp": "Found BP or null",
+                "sugar": "Found Sugar or null",
+                "heart_rate": "Found HR or null",
+                "weight": "Found Weight or null",
+                "age": "Found Age or null",
+                "blood_group": "Found Blood Group or null"
+            }}
         }}
         """
                 
         try:
+            print("🤖 Sending prompt to Gemini...")
             gemini_response = gemini_model.generate_content(prompt)
+            print(f"📝 Raw Gemini Response: {gemini_response.text[:500]}...") # Print first 500 chars
+            
             # Simple cleanup to ensure valid JSON
             text_resp = gemini_response.text.replace("```json", "").replace("```", "").strip()
             import json
             ai_insights = json.loads(text_resp)
+            print(f"✅ Parsed JSON: {ai_insights.get('extracted_vitals')}")
+            
+            # MERGE GEMINI VITALS IF REGEX FAILED
+            gemini_vitals = ai_insights.get("extracted_vitals", {})
+            
+            # Helper to safely update simple fields if they are None/Empty
+            def update_if_missing(key, val):
+                if not analysis_result['vitals_detected'].get(key) and val:
+                     # Try to convert to int if it's a number string
+                    try:
+                        if key in ['sugar', 'heart_rate', 'weight', 'age']:
+                            # simple heuristic to grab first number
+                            import re
+                            nums = re.findall(r'\d+', str(val))
+                            if nums:
+                                analysis_result['vitals_detected'][key] = int(nums[0])
+                        else:
+                            analysis_result['vitals_detected'][key] = val
+                    except:
+                        pass # Keep original None if conversion fails
+
+            update_if_missing('bp', gemini_vitals.get('bp'))
+            update_if_missing('sugar', gemini_vitals.get('sugar'))
+            update_if_missing('heart_rate', gemini_vitals.get('heart_rate'))
+            update_if_missing('weight', gemini_vitals.get('weight'))
+            update_if_missing('age', gemini_vitals.get('age'))
+            update_if_missing('blood_group', gemini_vitals.get('blood_group'))
+
         except Exception as e:
             print(f"⚠️ Gemini Analysis Failed: {e}")
             ai_insights = {
@@ -401,6 +722,12 @@ async def analyze_health(request: HealthAnalysisRequest):
         print(f"❌ Health Analysis Error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.get("/pharmacy/refill-alerts/{patient_id}")
+async def get_refill_alerts(patient_id: str):
+    """Fetch proactive refill alerts for a patient."""
+    alerts = await pharmacy_service.get_refill_candidates(patient_id)
+    return {"success": True, "alerts": alerts}
+
 # ==========================================
 # Startup/Shutdown Events
 # ==========================================
@@ -409,6 +736,11 @@ async def startup_event():
     print("🚀 FastAPI Healthcare AI Server Started")
     print("📍 Server running on: http://localhost:8000")
     print("📖 API Docs available at: http://localhost:8000/docs")
+    
+    if not os.getenv("ELEVENLABS_API_KEY"):
+        print("⚠️ WARNING: ELEVENLABS_API_KEY is missing from .env. Voice synthesis will fail.")
+    else:
+        print("✅ ElevenLabs API Key detected.")
 
 @app.on_event("shutdown")
 async def shutdown_event():

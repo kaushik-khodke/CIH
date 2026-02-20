@@ -19,9 +19,9 @@ class VoiceService:
         
         # Voice settings optimized for maximum empathy and expressiveness
         self.empathic_settings = VoiceSettings(
-            stability=0.3,        # Lower = more expressive and emotional (was 0.5)
+            stability=0.5,        # Balanced stability (was 0.3)
             similarity_boost=0.75,  # Voice consistency
-            style=0.8,            # Higher = more exaggerated emotion (was 0.6)
+            style=0.5,            # Balanced style (was 0.8)
             use_speaker_boost=True
         )
     
@@ -95,7 +95,12 @@ class VoiceService:
             return audio_data
             
         except Exception as e:
-            print(f"❌ Voice synthesis error: {e}")
+            print(f"Voice synthesis error: {e}")
+            try:
+                with open("error.txt", "w") as f:
+                    f.write(f"VoiceService Error: {str(e)}")
+            except:
+                pass
             return None
     
     async def synthesize_streaming(
@@ -122,5 +127,5 @@ class VoiceService:
                     yield chunk
                     
         except Exception as e:
-            print(f"❌ Streaming error: {e}")
+            print(f"Streaming error: {e}")
             yield b""

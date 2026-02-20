@@ -201,10 +201,11 @@ export function Scan() {
               <CardContent className="space-y-6">
                 {/* Expiry */}
                 <div>
-                  <label className="block text-sm font-medium mb-2">
+                  <label htmlFor="expiryHours" className="block text-sm font-medium mb-2">
                     Access Duration *
                   </label>
                   <select
+                    id="expiryHours"
                     value={expiryHours}
                     onChange={(e) => setExpiryHours(Number(e.target.value))}
                     className="w-full rounded-lg border border-input bg-background/50 px-3 py-3 focus:ring-2 ring-primary/20 transition-all"

@@ -7,6 +7,7 @@ interface TimelineItem {
   date: string
   description?: string
   icon?: React.ReactNode
+  actions?: React.ReactNode
 }
 
 interface TimelineProps {
@@ -30,12 +31,17 @@ export function Timeline({ items }: TimelineProps) {
               {item.icon || <span className="text-xs">{index + 1}</span>}
             </div>
             <div className="bg-card rounded-lg p-4 border shadow-sm">
-              <div className="flex justify-between items-start mb-2">
+              <div className="flex justify-between items-start gap-4 mb-2">
                 <h4 className="font-semibold">{item.title}</h4>
-                <span className="text-xs text-muted-foreground">{item.date}</span>
+                <span className="text-xs text-muted-foreground shrink-0">{item.date}</span>
               </div>
               {item.description && (
-                <p className="text-sm text-muted-foreground">{item.description}</p>
+                <p className="text-sm text-muted-foreground mb-3">{item.description}</p>
+              )}
+              {item.actions && (
+                <div className="flex flex-wrap gap-2 pt-2 border-t border-border/50">
+                  {item.actions}
+                </div>
               )}
             </div>
           </motion.div>

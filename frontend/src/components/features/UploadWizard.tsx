@@ -87,10 +87,21 @@ export function UploadWizard({ open, onClose, onSuccess }: UploadWizardProps) {
       const ipfsUrl = getIPFSUrl(ipfsResult.ipfsHash)
       console.log('🔗 IPFS URL:', ipfsUrl)
 
+      // Resolve patient row id (same as Records page) so dashboard count and list stay in sync
+      const { data: patientRow, error: patientErr } = await supabase
+        .from('patients')
+        .select('id')
+        .eq('user_id', user.id)
+        .maybeSingle()
+      if (patientErr || !patientRow?.id) {
+        throw new Error('Patient profile not found. Please complete profile setup.')
+      }
+      const patientId = patientRow.id
+
       // Step 3: Prepare database record
       const recordToInsert = {
-        patient_id: user.id,
-        uploaded_by: user.id,  // ← ADD THIS LINE
+        patient_id: patientId,
+        uploaded_by: user.id,
 
         record_type: data.recordType,
         title: data.title,

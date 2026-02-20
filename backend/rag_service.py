@@ -160,13 +160,19 @@ class RAGService:
         """
         try:
             # Try document_chunks first
+            print(f"🔍 Fetching chunks for user: {user_id}")
             response = self.supabase.table('document_chunks')\
                 .select('content')\
                 .eq('patient_id', user_id)\
                 .execute()
             
             if response.data:
+                print(f"✅ Found {len(response.data)} chunks")
+                if len(response.data) > 0:
+                     print(f"📄 First chunk preview: {response.data[0].get('content', '')[:100]}...")
                 return [item['content'] for item in response.data if item.get('content')]
+            
+            print("⚠️ No chunks found, trying records fallback...")
             
             # Fallback to records.extracted_text
             fallback = self.supabase.table('records')\
@@ -175,10 +181,40 @@ class RAGService:
                 .execute()
             
             if fallback.data:
+                print(f"✅ Found {len(fallback.data)} records in fallback")
                 return [r['extracted_text'] for r in fallback.data if r.get('extracted_text')]
             
+            print("❌ No records found at all")
             return []
             
         except Exception as e:
             print(f"❌ Error fetching patient records: {e}")
+            return []
+
+    async def get_patient_records_with_dates(self, user_id: str) -> List[dict]:
+        """
+        Get all text records with timestamps for trend analysis
+        """
+        try:
+            # Fetch from records table to get original documents with dates
+            response = self.supabase.table('records')\
+                .select('created_at, extracted_text')\
+                .eq('patient_id', user_id)\
+                .order('created_at', desc=False)\
+                .execute()
+            
+            if response.data:
+                return [
+                    {
+                        "date": item['created_at'], 
+                        "text": item['extracted_text']
+                    } 
+                    for item in response.data 
+                    if item.get('extracted_text')
+                ]
+            
+            return []
+            
+        except Exception as e:
+            print(f"❌ Error fetching patient records with dates: {e}")
             return []

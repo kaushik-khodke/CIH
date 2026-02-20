@@ -1,415 +1,504 @@
-import React, { useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { supabase } from "@/lib/supabase";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
+import { Button } from "@/components/ui/Button";
+import { motion } from "framer-motion";
+import { useTranslation } from "react-i18next";
+import {
+  QrCode,
+  Users,
+  Clock,
+  CheckCircle2,
+  RefreshCcw,
+  ArrowRight,
+  Stethoscope,
+  UserCheck,
+  FileText,
+} from "lucide-react";
 
-import { supabase } from '@/lib/supabase'
-import { useAuth } from '@/hooks/useAuth'
-
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
-import { Button } from '@/components/ui/Button'
-import { Badge } from '@/components/ui/Badge'
-
-import { Activity, QrCode, Users, Clock, CheckCircle2, ArrowRight } from 'lucide-react'
-import { TiltCard } from '@/components/ui/TiltCard'
-
-type DoctorData = {
-  hospital?: string | null
-  license_id?: string | null
-  profiles?: { full_name?: string | null } | null
-}
-
-type PatientRow = {
-  id: string
-  uhid?: string | null
-  profiles?: { full_name?: string | null } | null
-}
+type DoctorRow = {
+  id: string;
+  user_id: string;
+  name: string | null;
+  hospital: string | null;
+  license_id: string | null;
+};
 
 type ConsentRow = {
-  id: string
-  patient_id: string
-  access_type: string | null
-  expires_at: string | null
-  created_at: string
+  id: string;
+  patient_id: string;
+  doctor_id: string;
+  status: string;
+  expires_at: string | null;
+  created_at: string;
+};
+
+type PatientRow = {
+  id: string;
+  uhid: string;
+  full_name?: string | null;
+};
+
+function formatTime(ts: string | null) {
+  if (!ts) return "Never";
+  try {
+    return new Date(ts).toLocaleString();
+  } catch {
+    return String(ts);
+  }
 }
 
-type Stats = {
-  uniquePatients: number
-  pending: number
-  approved: number
-}
+const container = {
+  hidden: { opacity: 0 },
+  show: {
+    opacity: 1,
+    transition: { staggerChildren: 0.05, delayChildren: 0.05 },
+  },
+};
 
-// ... imports
-
-function StatCard({
-  label,
-  value,
-  icon,
-  tone,
-}: {
-  label: string
-  value: number
-  icon: React.ReactNode
-  tone: 'primary' | 'warning' | 'success'
-}) {
-  const toneClasses =
-    tone === 'primary'
-      ? 'border-primary/20 bg-primary/5'
-      : tone === 'warning'
-        ? 'border-warning/20 bg-warning/5'
-        : 'border-emerald-500/20 bg-emerald-500/5'
-
-  const textClasses =
-    tone === 'primary' ? 'text-primary' : tone === 'warning' ? 'text-warning' : 'text-emerald-500'
-
-  return (
-    <TiltCard>
-      <Card className={`glass-card ${toneClasses} h-full transition-all`}>
-        <CardContent className="p-6 flex items-center justify-between gap-3">
-          <div>
-            <p className="text-xs text-muted-foreground uppercase tracking-wider font-semibold">{label}</p>
-            <p className={`text-3xl font-bold mt-2 ${textClasses}`}>{value}</p>
-          </div>
-          <div className={`h-12 w-12 rounded-xl border bg-background/50 backdrop-blur-sm flex items-center justify-center ${textClasses}`}>
-            {icon}
-          </div>
-        </CardContent>
-      </Card>
-    </TiltCard>
-  )
-}
+const item = {
+  hidden: { opacity: 0, y: 10 },
+  show: { opacity: 1, y: 0 },
+};
 
 export default function Dashboard() {
-  const { user } = useAuth()
-  const navigate = useNavigate()
+  const { t } = useTranslation();
+  const navigate = useNavigate();
 
-  const [doctorData, setDoctorData] = useState<DoctorData | null>(null)
+  const [authUserId, setAuthUserId] = useState<string | null>(null);
+  const [doctorData, setDoctorData] = useState<DoctorRow | null>(null);
+  const [doctorLoading, setDoctorLoading] = useState(true);
+  const [approvedConsents, setApprovedConsents] = useState<ConsentRow[]>([]);
+  const [pendingConsents, setPendingConsents] = useState<ConsentRow[]>([]);
+  const [consentsLoading, setConsentsLoading] = useState(true);
+  const [patients, setPatients] = useState<PatientRow[]>([]);
+  const [patientsLoading, setPatientsLoading] = useState(true);
+  const [error, setError] = useState<string>("");
+  const [lastUpdated, setLastUpdated] = useState<string>("");
 
-  const [stats, setStats] = useState<Stats>({
-    uniquePatients: 0,
-    pending: 0,
-    approved: 0,
-  })
+  const stats = useMemo(() => {
+    const uniquePatientIds = new Set<string>();
+    [...approvedConsents, ...pendingConsents].forEach((c) => uniquePatientIds.add(c.patient_id));
+    return {
+      uniquePatients: uniquePatientIds.size,
+      pending: pendingConsents.length,
+      active: approvedConsents.length,
+    };
+  }, [approvedConsents, pendingConsents]);
 
-  const [patients, setPatients] = useState<PatientRow[]>([])
-  const [approvedConsents, setApprovedConsents] = useState<ConsentRow[]>([])
+  const loadAll = useCallback(async () => {
+    setError("");
+    setDoctorLoading(true);
+    setConsentsLoading(true);
+    setPatientsLoading(true);
 
-  const [loading, setLoading] = useState(true)
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
+    try {
+      const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+      if (sessionErr) throw sessionErr;
 
-  const doctorName = useMemo(() => {
-    const n = doctorData?.profiles?.full_name?.trim()
-    return n ? `Welcome back, Dr. ${n}` : 'Welcome back'
-  }, [doctorData])
+      const uid = sessionData.session?.user?.id ?? null;
+      setAuthUserId(uid);
 
-  const fetchDoctorDashboard = async () => {
-    if (!user) return
-    setLoading(true)
+      if (!uid) {
+        setDoctorData(null);
+        setApprovedConsents([]);
+        setPendingConsents([]);
+        setPatients([]);
+        setError("Please login.");
+        return;
+      }
 
-    // 1) Doctor profile
-    const { data: doctorRow, error: doctorErr } = await supabase
-      .from('doctors')
-      .select('hospital, license_id, profiles(full_name)')
-      .eq('user_id', user.id)
-      .maybeSingle()
+      const { data: doc, error: docErr } = await supabase
+        .from("doctors")
+        .select("id,user_id,name,hospital,license_id")
+        .eq("user_id", uid)
+        .maybeSingle();
 
-    if (doctorErr) console.error(doctorErr)
-    setDoctorData((doctorRow ?? null) as any)
+      if (docErr) throw docErr;
 
-    // 2) Consent requests for this doctor
-    const { data: consentRows, error: consentErr } = await supabase
-      .from('consent_requests')
-      .select('id, patient_id, status, access_type, expires_at, created_at')
-      .eq('doctor_id', user.id)
+      if (!doc) {
+        setDoctorData(null);
+        setApprovedConsents([]);
+        setPendingConsents([]);
+        setPatients([]);
+        setError("Doctor profile not found. Please complete doctor setup.");
+        return;
+      }
 
-    if (consentErr) console.error(consentErr)
+      setDoctorData(doc);
 
-    const all = consentRows ?? []
+      const { data: consents, error: consErr } = await supabase
+        .from("consent_requests")
+        .select("id,patient_id,doctor_id,status,expires_at,created_at")
+        .eq("doctor_id", doc.id)
+        .order("created_at", { ascending: false });
 
-    const nextStats: Stats = { uniquePatients: 0, pending: 0, approved: 0 }
-    const patientSet = new Set<string>()
+      if (consErr) throw consErr;
 
-    for (const r of all as any[]) {
-      if (r.patient_id) patientSet.add(r.patient_id)
-      if (r.status === 'pending') nextStats.pending++
-      if (r.status === 'approved') nextStats.approved++
+      const approved = (consents ?? []).filter((c) => c.status === "approved");
+      const pending = (consents ?? []).filter((c) => c.status === "pending");
+      setApprovedConsents(approved);
+      setPendingConsents(pending);
+
+      const patientIds = Array.from(new Set((consents ?? []).map((c) => c.patient_id)));
+      if (patientIds.length === 0) {
+        setPatients([]);
+      } else {
+        const { data: pats, error: patsErr } = await supabase
+          .from("patients")
+          .select("id,uhid,full_name")
+          .in("id", patientIds);
+        if (patsErr) throw patsErr;
+        setPatients(pats ?? []);
+      }
+
+      setLastUpdated(new Date().toLocaleTimeString());
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Something went wrong.");
+    } finally {
+      setDoctorLoading(false);
+      setConsentsLoading(false);
+      setPatientsLoading(false);
     }
-
-    nextStats.uniquePatients = patientSet.size
-    setStats(nextStats)
-
-    // Approved consents list
-    const approved = (all as any[])
-      .filter((r) => r.status === 'approved')
-      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-
-    setApprovedConsents(approved as ConsentRow[])
-
-    // 3) Patients list
-    if (patientSet.size === 0) {
-      setPatients([])
-    } else {
-      const ids = Array.from(patientSet)
-      const { data: patientRows, error: patientErr } = await supabase
-        .from('patients')
-        .select('id, uhid, profiles(full_name)')
-        .in('id', ids)
-        .order('created_at', { ascending: false })
-
-      if (patientErr) console.error(patientErr)
-      setPatients((patientRows ?? []) as any)
-    }
-
-    setLastUpdated(new Date())
-    setLoading(false)
-  }
+  }, []);
 
   useEffect(() => {
-    fetchDoctorDashboard()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id])
+    loadAll();
+  }, [loadAll]);
 
-  const isConsentActive = (c: ConsentRow) => {
-    if (!c.expires_at) return true
-    return new Date(c.expires_at).getTime() > Date.now()
-  }
+  const patientById = useMemo(() => {
+    const map = new Map<string, PatientRow>();
+    patients.forEach((p) => map.set(p.id, p));
+    return map;
+  }, [patients]);
 
-  const canAccessPatient = (patientId: string) => {
-    return approvedConsents.some((c) => c.patient_id === patientId && isConsentActive(c))
-  }
+  const goScan = () => navigate("/doctor/scan");
+  const viewPatientRecords = (patientId: string) => navigate(`/doctor/patient/${patientId}`);
 
-  if (!user) {
+  if (!authUserId && !doctorLoading) {
     return (
-      <div className="mx-auto w-full max-w-7xl px-4 md:px-6 py-10">
-        <Card className="glass-card">
-          <CardContent className="p-8 text-center">
-            <p className="text-base font-semibold">Please login.</p>
-          </CardContent>
+      <div className="min-h-screen flex items-center justify-center p-6">
+        <Card className="glass-card rounded-2xl p-6 max-w-md border-destructive/20">
+          <p className="text-muted-foreground text-center">{error || "Please login."}</p>
         </Card>
       </div>
-    )
+    );
   }
 
   return (
-    <div className="mx-auto w-full max-w-7xl px-4 md:px-6 py-6 space-y-8 relative font-sans selection:bg-primary/30">
-      {/* Background */}
-      <div className="fixed inset-0 -z-10 bg-background">
-        <div className="absolute inset-0 bg-grid-pattern opacity-[0.2]" />
-        <div className="absolute inset-0 mask-radial-faded bg-background/0" />
-      </div>
+    <div className="min-h-screen relative overflow-hidden font-sans selection:bg-primary/30">
+      {/* Blurred, soft background */}
+      <div className="dashboard-backdrop" aria-hidden />
+      <div className="absolute inset-0 -z-10 bg-grid-pattern opacity-[0.06]" />
+      <div className="absolute top-0 right-0 w-[50%] h-[55%] rounded-full bg-primary/10 blur-3xl -z-10" />
+      <div className="absolute bottom-0 left-0 w-[45%] h-[50%] rounded-full bg-teal-400/10 blur-3xl -z-10" />
+      <div className="absolute inset-0 -z-10 mask-radial-faded bg-background/20" />
 
-      {/* Header */}
-      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-        <div>
-          <h1 className="text-4xl font-bold tracking-tight font-heading gradient-text">{doctorName}</h1>
-          <p className="text-sm text-muted-foreground mt-2 font-medium">
-            {(doctorData?.hospital ?? '—') + ' • License: ' + (doctorData?.license_id ?? 'N/A')}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3">
-          {lastUpdated ? (
-            <span className="text-xs text-muted-foreground bg-secondary/10 px-2 py-1 rounded-full border border-secondary/20">
-              Updated:{' '}
-              <span className="font-medium text-secondary">
-                {lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-              </span>
-            </span>
-          ) : null}
-
-          <Button variant="outline" size="sm" onClick={fetchDoctorDashboard} className="shadow-sm hover:shadow-md transition-all">
-            Refresh
-          </Button>
-        </div>
-      </div>
-
-      {/* Top actions */}
-      <div className="grid gap-6 lg:grid-cols-3">
-        <div className="lg:col-span-2">
-          <TiltCard>
-            <Card className="glass-card h-full">
-              <CardContent className="p-6 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-                <div className="flex items-start gap-4">
-                  <div className="h-12 w-12 rounded-2xl border bg-primary/10 flex items-center justify-center text-primary">
-                    <QrCode className="h-6 w-6" />
-                  </div>
-                  <div>
-                    <p className="text-lg font-semibold">Scan Patient QR</p>
-                    <p className="text-sm text-muted-foreground">Instantly request access to patient records via QR code</p>
-                  </div>
-                </div>
-
-                <Button onClick={() => navigate('/scan')} className="gap-2 btn-gradient shadow-lg shadow-primary/20">
-                  Scan Now <ArrowRight className="h-4 w-4" />
-                </Button>
-              </CardContent>
-            </Card>
-          </TiltCard>
-        </div>
-
-        <div>
-          <TiltCard>
-            <Card className="glass-card border-emerald-500/20 bg-emerald-500/5 h-full">
-              <CardContent className="p-6 flex items-center justify-between">
-                <div className="flex items-start gap-3">
-                  <div className="h-12 w-12 rounded-2xl border bg-emerald-500/10 flex items-center justify-center text-emerald-600">
-                    <Activity className="h-6 w-6" />
-                  </div>
-                  <div>
-                    <p className="text-sm font-semibold text-emerald-700 dark:text-emerald-400">Quick Overview</p>
-                    <div className="flex gap-4 mt-1">
-                      <div>
-                        <p className="text-2xl font-bold text-foreground">{stats.uniquePatients}</p>
-                        <p className="text-[10px] uppercase text-muted-foreground">Patients</p>
-                      </div>
-                      <div className="w-px h-8 bg-border"></div>
-                      <div>
-                        <p className="text-2xl font-bold text-foreground">{stats.pending}</p>
-                        <p className="text-[10px] uppercase text-muted-foreground">Pending</p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          </TiltCard>
-        </div>
-      </div>
-
-      {/* Stat cards */}
-      <div className="grid gap-6 md:grid-cols-3">
-        <StatCard label="My Patients" value={stats.uniquePatients} icon={<Users className="h-5 w-5" />} tone="primary" />
-        <StatCard label="Pending Requests" value={stats.pending} icon={<Clock className="h-5 w-5" />} tone="warning" />
-        <StatCard label="Active Consents" value={stats.approved} icon={<CheckCircle2 className="h-5 w-5" />} tone="success" />
-      </div>
-
-      {/* Active Consents with Access button */}
-      <Card className="glass-card">
-        <CardHeader className="flex flex-row items-start justify-between gap-3 border-b border-white/5 pb-4 mb-4">
+      <div className="container mx-auto px-4 py-8 relative">
+        {/* Header */}
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4 }}
+          className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mb-8"
+        >
           <div>
-            <CardTitle className="text-xl font-heading">Active Consents</CardTitle>
-            <p className="text-sm text-muted-foreground mt-1">
-              Patients who approved your access. Use “View Records” to open their health records.
+            <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/5 px-4 py-2 text-sm font-medium text-primary mb-4">
+              <Stethoscope className="h-4 w-4" />
+              Doctor Dashboard
+            </div>
+            <h1 className="text-3xl md:text-4xl font-bold font-heading tracking-tight text-foreground mb-2">
+              Welcome back
+            </h1>
+            <p className="text-muted-foreground">
+              {doctorData?.hospital ?? "—"} • License: {doctorData?.license_id ?? "N/A"}
             </p>
           </div>
-          <Badge variant={stats.approved > 0 ? 'default' : 'outline'} className="ml-auto">
-            {stats.approved > 0 ? `${stats.approved} approved` : 'No approvals'}
-          </Badge>
-        </CardHeader>
+          <div className="flex items-center gap-3 flex-shrink-0">
+            {lastUpdated ? (
+              <span className="text-xs text-muted-foreground border border-border/60 rounded-full px-3 py-1.5 bg-muted/30">
+                Updated {lastUpdated}
+              </span>
+            ) : null}
+            <Button
+              variant="outline"
+              onClick={loadAll}
+              disabled={doctorLoading || consentsLoading}
+              className="rounded-xl gap-2"
+            >
+              <RefreshCcw className="h-4 w-4" />
+              Refresh
+            </Button>
+          </div>
+        </motion.div>
 
-        <CardContent className="space-y-3">
-          {loading ? (
-            <p className="text-sm text-muted-foreground animate-pulse">Loading active consents...</p>
-          ) : approvedConsents.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/20 bg-white/5 p-8 text-center">
-              <p className="text-sm font-semibold">No active consents yet</p>
-              <p className="text-sm text-muted-foreground mt-1">
-                Ask the patient to approve your request from their Consent page.
-              </p>
-              <div className="pt-4">
-                <Button variant="outline" onClick={() => navigate('@/doctor/scan')}>
-                  Scan a patient QR
-                </Button>
-              </div>
-            </div>
-          ) : (
-            approvedConsents.map((c) => {
-              const active = isConsentActive(c)
-              return (
-                <div key={c.id} className="flex flex-col gap-3 rounded-xl border border-white/10 bg-white/5 p-4 md:flex-row md:items-center md:justify-between hover:bg-white/10 transition-colors">
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <div className="flex items-center gap-2">
-                        <div className="w-2 h-2 rounded-full bg-primary/80" />
-                        <p className="text-sm font-semibold">Patient</p>
-                      </div>
-                      <Badge variant={active ? 'default' : 'secondary'} className="text-[10px] h-5">
-                        {active ? 'Active' : 'Expired'}
-                      </Badge>
-                      <Badge variant="outline" className="text-[10px] h-5 border-primary/20 text-primary">{(c.access_type ?? 'read').toUpperCase()}</Badge>
-                    </div>
-                    <p className="text-xs text-muted-foreground font-mono break-all pl-4">
-                      patient_id: {c.patient_id}
-                    </p>
-                    <p className="text-xs text-muted-foreground pl-4">
-                      Expires:{' '}
-                      <span className={active ? 'text-primary' : 'text-destructive'}>{c.expires_at ? new Date(c.expires_at).toLocaleString() : 'Never'}</span>
-                    </p>
+        {error ? (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="mb-6 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+          >
+            {error}
+          </motion.div>
+        ) : null}
+
+        {/* Top CTA: Scan */}
+        <motion.div
+          variants={container}
+          initial="hidden"
+          animate="show"
+          className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8"
+        >
+          <motion.div variants={item} className="lg:col-span-2">
+            <Card className="glass-card rounded-2xl overflow-hidden border-primary/15 shadow-lg shadow-primary/5 hover:border-primary/25 transition-colors">
+              <CardContent className="p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
+                <div className="flex items-start gap-4">
+                  <div className="h-14 w-14 rounded-2xl bg-gradient-to-br from-primary/20 to-teal-500/20 flex items-center justify-center flex-shrink-0">
+                    <QrCode className="w-7 h-7 text-primary" />
                   </div>
-
-                  <div className="flex gap-2">
-                    <Button
-                      disabled={!active}
-                      onClick={() => navigate(`/doctor/patient/${c.patient_id}`)}
-                      className="gap-2 shadow-sm"
-                      size="sm"
-                    >
-                      View Records <ArrowRight className="h-3 w-3" />
-                    </Button>
-                  </div>
-                </div>
-              )
-            })
-          )}
-        </CardContent>
-      </Card>
-
-      {/* My Patients list (with conditional Access button) */}
-      <Card className="glass-card">
-        <CardHeader className="flex flex-row items-center justify-between border-b border-white/5 pb-4 mb-4">
-          <CardTitle className="text-xl font-heading">My Patients</CardTitle>
-          <Badge variant={patients.length > 0 ? 'default' : 'outline'}>{patients.length}</Badge>
-        </CardHeader>
-
-        <CardContent className="space-y-3">
-          {loading ? (
-            <p className="text-sm text-muted-foreground animate-pulse">Loading patients...</p>
-          ) : patients.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/20 bg-white/5 p-8 text-center">
-              <p className="text-sm font-semibold">No patients yet</p>
-              <p className="text-sm text-muted-foreground mt-1">
-                Scan a patient QR to request access.
-              </p>
-              <div className="pt-4">
-                <Button onClick={() => navigate('@/doctor/scan')}>Scan</Button>
-              </div>
-            </div>
-          ) : (
-            patients.map((p) => {
-              const canAccess = canAccessPatient(p.id)
-              return (
-                <div key={p.id} className="flex flex-col gap-3 rounded-xl border border-white/10 bg-white/5 p-4 md:flex-row md:items-center md:justify-between hover:bg-white/10 transition-colors">
                   <div>
-                    <p className="text-sm font-semibold flex items-center gap-2">
-                      <Users className="w-4 h-4 text-muted-foreground" />
-                      {p.profiles?.full_name ?? 'Patient'}
+                    <h2 className="font-semibold text-lg font-heading text-foreground mb-1">
+                      Scan Patient QR
+                    </h2>
+                    <p className="text-sm text-muted-foreground max-w-md">
+                      Instantly request access to patient records via QR code
                     </p>
-                    {p.uhid && (
-                      <p className="text-xs text-muted-foreground mt-1 pl-6">
-                        UHID: <span className="font-mono bg-primary/10 text-primary px-1 rounded">{p.uhid}</span>
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="flex gap-2">
-                    <Button variant="ghost" size="sm" onClick={() => navigate(`/doctor/patient/${p.id}`)} className="hover:bg-primary/10 hover:text-primary">
-                      Profile
-                    </Button>
-
-                    {canAccess ? (
-                      <Button onClick={() => navigate(`/doctor/patient/${p.id}`)} className="gap-2 shadow-sm" size="sm">
-                        Access Records <ArrowRight className="h-3 w-3" />
-                      </Button>
-                    ) : (
-                      <Button variant="outline" disabled size="sm" className="opacity-50">
-                        Awaiting consent
-                      </Button>
-                    )}
                   </div>
                 </div>
-              )
-            })
-          )}
-        </CardContent>
-      </Card>
+                <Button
+                  onClick={goScan}
+                  className="w-full sm:w-auto rounded-xl gradient-primary gap-2 h-12 px-6"
+                >
+                  Scan Now
+                  <ArrowRight className="h-4 w-4" />
+                </Button>
+              </CardContent>
+            </Card>
+          </motion.div>
+
+          <motion.div variants={item}>
+            <Card className="glass-card rounded-2xl overflow-hidden border-border/50 h-full">
+              <CardContent className="p-6">
+                <p className="text-sm font-medium text-muted-foreground mb-3">Quick Overview</p>
+                <div className="flex gap-6">
+                  <div>
+                    <p className="text-3xl font-bold font-heading text-foreground">{stats.uniquePatients}</p>
+                    <p className="text-xs text-muted-foreground uppercase tracking-wider mt-0.5">Patients</p>
+                  </div>
+                  <div>
+                    <p className="text-3xl font-bold font-heading text-amber-600 dark:text-amber-400">
+                      {stats.pending}
+                    </p>
+                    <p className="text-xs text-muted-foreground uppercase tracking-wider mt-0.5">Pending</p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </motion.div>
+        </motion.div>
+
+        {/* Stats */}
+        <motion.div
+          variants={container}
+          initial="hidden"
+          animate="show"
+          className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8"
+        >
+          <motion.div variants={item}>
+            <Card className="glass-card rounded-2xl overflow-hidden border-border/50">
+              <CardContent className="p-6 flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-medium text-muted-foreground mb-1">My Patients</p>
+                  <p className="text-3xl font-bold font-heading text-primary">{stats.uniquePatients}</p>
+                </div>
+                <div className="h-12 w-12 rounded-xl bg-primary/10 flex items-center justify-center">
+                  <Users className="w-6 h-6 text-primary" />
+                </div>
+              </CardContent>
+            </Card>
+          </motion.div>
+          <motion.div variants={item}>
+            <Card className="glass-card rounded-2xl overflow-hidden border-amber-500/20">
+              <CardContent className="p-6 flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-medium text-muted-foreground mb-1">Pending Requests</p>
+                  <p className="text-3xl font-bold font-heading text-amber-600 dark:text-amber-400">
+                    {stats.pending}
+                  </p>
+                </div>
+                <div className="h-12 w-12 rounded-xl bg-amber-500/10 flex items-center justify-center">
+                  <Clock className="w-6 h-6 text-amber-600 dark:text-amber-400" />
+                </div>
+              </CardContent>
+            </Card>
+          </motion.div>
+          <motion.div variants={item}>
+            <Card className="glass-card rounded-2xl overflow-hidden border-emerald-500/20">
+              <CardContent className="p-6 flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-medium text-muted-foreground mb-1">Active Consents</p>
+                  <p className="text-3xl font-bold font-heading text-emerald-600 dark:text-emerald-400">
+                    {stats.active}
+                  </p>
+                </div>
+                <div className="h-12 w-12 rounded-xl bg-emerald-500/10 flex items-center justify-center">
+                  <CheckCircle2 className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />
+                </div>
+              </CardContent>
+            </Card>
+          </motion.div>
+        </motion.div>
+
+        {/* Active Consents */}
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.2 }}
+          className="mb-8"
+        >
+          <Card className="glass-card rounded-2xl overflow-hidden border-border/50">
+            <CardHeader className="pb-2">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                <div>
+                  <CardTitle className="flex items-center gap-2 text-lg font-heading">
+                    <UserCheck className="w-5 h-5 text-muted-foreground" />
+                    Active Consents
+                  </CardTitle>
+                  <p className="text-sm text-muted-foreground mt-1">
+                    Patients who approved your access. Use “View Records” to open their health records.
+                  </p>
+                </div>
+                <span className="text-xs font-medium text-muted-foreground border border-border/60 rounded-full px-3 py-1.5 bg-muted/30 w-fit">
+                  {approvedConsents.length === 0 ? "No approvals" : `${approvedConsents.length} approved`}
+                </span>
+              </div>
+            </CardHeader>
+            <CardContent className="p-6 pt-2">
+              {consentsLoading ? (
+                <div className="flex items-center justify-center py-12">
+                  <div className="h-8 w-8 rounded-lg border-2 border-primary border-t-transparent animate-spin" />
+                </div>
+              ) : approvedConsents.length === 0 ? (
+                <div className="text-center py-12 rounded-xl bg-muted/30 border border-dashed border-border/60">
+                  <div className="w-14 h-14 rounded-2xl bg-muted flex items-center justify-center mx-auto mb-3">
+                    <UserCheck className="w-7 h-7 text-muted-foreground" />
+                  </div>
+                  <p className="font-semibold text-foreground mb-1">No active consents yet</p>
+                  <p className="text-sm text-muted-foreground mb-5">
+                    Ask the patient to approve your request from their Consent page.
+                  </p>
+                  <Button variant="outline" onClick={goScan} className="rounded-xl gap-2">
+                    Scan a patient QR
+                    <ArrowRight className="h-4 w-4" />
+                  </Button>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {approvedConsents.map((c) => {
+                    const p = patientById.get(c.patient_id);
+                    return (
+                      <motion.div
+                        key={c.id}
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className="rounded-xl border border-border/60 bg-muted/20 p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-semibold text-foreground">Patient</p>
+                          <p className="text-sm text-muted-foreground">
+                            UHID: {p?.uhid ?? "—"} • ID: {c.patient_id.slice(0, 8)}…
+                          </p>
+                          <p className="text-xs text-muted-foreground mt-1">
+                            Expires: {formatTime(c.expires_at)}
+                          </p>
+                        </div>
+                        <div className="flex gap-3 flex-shrink-0">
+                          <Button
+                            variant="outline"
+                            onClick={() => viewPatientRecords(c.patient_id)}
+                            className="rounded-xl gap-2"
+                          >
+                            <FileText className="h-4 w-4" />
+                            View Records
+                          </Button>
+                          <Button onClick={goScan} className="rounded-xl gradient-primary gap-2">
+                            Scan
+                          </Button>
+                        </div>
+                      </motion.div>
+                    );
+                  })}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </motion.div>
+
+        {/* My Patients */}
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.25 }}
+        >
+          <Card className="glass-card rounded-2xl overflow-hidden border-border/50">
+            <CardHeader className="pb-2">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                <CardTitle className="flex items-center gap-2 text-lg font-heading">
+                  <Users className="w-5 h-5 text-muted-foreground" />
+                  My Patients
+                </CardTitle>
+                <span className="text-xs font-medium text-muted-foreground border border-border/60 rounded-full px-3 py-1.5 bg-muted/30 w-fit">
+                  {patients.length} total
+                </span>
+              </div>
+            </CardHeader>
+            <CardContent className="p-6 pt-2">
+              {patientsLoading ? (
+                <div className="flex items-center justify-center py-12">
+                  <div className="h-8 w-8 rounded-lg border-2 border-primary border-t-transparent animate-spin" />
+                </div>
+              ) : patients.length === 0 ? (
+                <div className="text-center py-12 rounded-xl bg-muted/30 border border-dashed border-border/60">
+                  <div className="w-14 h-14 rounded-2xl bg-muted flex items-center justify-center mx-auto mb-3">
+                    <Users className="w-7 h-7 text-muted-foreground" />
+                  </div>
+                  <p className="font-semibold text-foreground mb-1">No patients yet</p>
+                  <p className="text-sm text-muted-foreground mb-5">
+                    Scan a patient QR to request access.
+                  </p>
+                  <Button onClick={goScan} className="rounded-xl gradient-primary gap-2">
+                    Scan QR
+                    <ArrowRight className="h-4 w-4" />
+                  </Button>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {patients.map((p) => (
+                    <div
+                      key={p.id}
+                      className="rounded-xl border border-border/60 bg-muted/20 p-4 flex items-center justify-between gap-4"
+                    >
+                      <div>
+                        <p className="font-semibold text-foreground">{p.full_name ?? "Patient"}</p>
+                        <p className="text-sm text-muted-foreground">UHID: {p.uhid}</p>
+                      </div>
+                      <Button
+                        variant="outline"
+                        onClick={() => viewPatientRecords(p.id)}
+                        className="rounded-xl gap-2"
+                      >
+                        <FileText className="h-4 w-4" />
+                        View Records
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </motion.div>
+      </div>
     </div>
-  )
+  );
 }
